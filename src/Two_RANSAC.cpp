@@ -142,14 +142,6 @@ private:
 
 //
 	*ground += *ground_in_obstacle; 		
-
-
-
-
-
-        
-        
-        
         
         // ---------- convert to ROS msg ----------
         sensor_msgs::msg::PointCloud2 ground_msg, obstacle_msg;
