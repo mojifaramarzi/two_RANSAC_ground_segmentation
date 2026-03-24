@@ -8,6 +8,7 @@
 #include <pcl/filters/passthrough.h>
 #include <pcl/segmentation/sac_segmentation.h>
 #include <pcl/filters/extract_indices.h>
+#include <pcl/common/transforms.h>
 
 using PointT = pcl::PointXYZ;
 
@@ -19,7 +20,13 @@ public:
         std::string input_topic = "/rslidar_points";
         this->declare_parameter("input_topic", input_topic);
         this->get_parameter("input_topic", input_topic);
-
+        // tilt correction parameters (degrees)
+        this->declare_parameter("tilt_roll_deg",  0.063);
+        this->declare_parameter("tilt_pitch_deg", -0.01);
+        this->declare_parameter("tilt_yaw_deg",   0.0);
+        this->get_parameter("tilt_roll_deg",  tilt_roll_deg_);
+        this->get_parameter("tilt_pitch_deg", tilt_pitch_deg_);
+        this->get_parameter("tilt_yaw_deg",   tilt_yaw_deg_);
         sub_ = this->create_subscription<sensor_msgs::msg::PointCloud2>(
             input_topic,
             rclcpp::SensorDataQoS(),
@@ -38,7 +45,24 @@ private:
         pcl::PointCloud<PointT>::Ptr cloud(new pcl::PointCloud<PointT>);
         pcl::fromROSMsg(*msg,*cloud);
         if(cloud->empty()) return;
+	// ---------- tilt correction ----------
+        {
+            double roll  = tilt_roll_deg_  * M_PI / 180.0;
+            double pitch = tilt_pitch_deg_ * M_PI / 180.0;
+            double yaw   = tilt_yaw_deg_   * M_PI / 180.0;
 
+            Eigen::AngleAxisf Rx(static_cast<float>(roll),  Eigen::Vector3f::UnitX());
+            Eigen::AngleAxisf Ry(static_cast<float>(pitch), Eigen::Vector3f::UnitY());
+            Eigen::AngleAxisf Rz(static_cast<float>(yaw),   Eigen::Vector3f::UnitZ());
+
+            // ZYX convention: first roll (X), then pitch (Y), then yaw (Z)
+            Eigen::Matrix4f T = Eigen::Matrix4f::Identity();
+            T.block<3,3>(0,0) = (Rz * Ry * Rx).toRotationMatrix();
+
+            pcl::PointCloud<PointT>::Ptr cloud_tilted(new pcl::PointCloud<PointT>);
+            pcl::transformPointCloud(*cloud, *cloud_tilted, T);
+            cloud = cloud_tilted;
+        }
         // ---------- voxel downsample ----------
         pcl::PointCloud<PointT>::Ptr cloud_ds(new pcl::PointCloud<PointT>);
         pcl::VoxelGrid<PointT> voxel;
@@ -142,7 +166,7 @@ private:
 
 //
 	*ground += *ground_in_obstacle; 		
-        
+
         // ---------- convert to ROS msg ----------
         sensor_msgs::msg::PointCloud2 ground_msg, obstacle_msg;
 
@@ -154,14 +178,15 @@ private:
         ground_pub_->publish(ground_msg);
         obstacle_pub_->publish(obstacle_msg);
         //sensor_msgs::msg::PointCloud2 ground_msg, obstacle_msg;
-
-       
-
     }
 
     rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr sub_;
     rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr ground_pub_;
     rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr obstacle_pub_;
+    
+    double tilt_roll_deg_ ;
+    double tilt_pitch_deg_;
+    double tilt_yaw_deg_  ;
 };
 
 int main(int argc,char** argv)
